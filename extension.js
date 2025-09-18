@@ -1,6 +1,6 @@
 const vscode = require('vscode');
 
-let selectionDictionary = {} // filename: selection array
+let rangeDictionary = {} // filename: range array
 
 /**
  * @param {vscode.ExtensionContext} context
@@ -8,38 +8,38 @@ let selectionDictionary = {} // filename: selection array
 function activate(context) {
 	const disposable = vscode.commands.registerTextEditorCommand("vibetracker.toggle-ai-written", (editor, edit) => {
 		let enable = true;
-		let selection = editor.selection;
+		let range = new vscode.Range(editor.selection.start, editor.selection.end);
 
 		// Create range array if not present
 		let key = editor.document.fileName
-		if (!(key in selectionDictionary)) selectionDictionary[key] = []
+		if (!(key in rangeDictionary)) rangeDictionary[key] = []
 
 		// Check if ranges are intersecting
-		let selection1;
-		let selection2;
+		let range1;
+		let range2;
 
-		selectionDictionary[key].forEach(element => {
-			if (!element.contains(selection)) return;
+		rangeDictionary[key].forEach(element => {
+			if (!element.contains(range)) return;
 
 			// Delete if equal
-			if (element.isEqual(selection)) {
-				let index = selectionDictionary[key].indexOf(element);
-				selectionDictionary[key].splice(index, 1);
+			if (element.isEqual(range)) {
+				let index = rangeDictionary[key].indexOf(element);
+				rangeDictionary[key].splice(index, 1);
 
 				enable = false;
 				return;
 			}
 			
 			// Intersect ranges
-			let index = selectionDictionary[key].indexOf(element);
-			selectionDictionary[key].splice(index, 1);
+			let index = rangeDictionary[key].indexOf(element);
+			rangeDictionary[key].splice(index, 1);
 
-			let intersection = element.intersection(selection);
-			selection1 = new vscode.Range(element.anchor, intersection.anchor);
-			selection2 = new vscode.Range(intersection.active, element.active);
+			let intersection = element.intersection(range);
+			range1 = new vscode.Range(element.start, intersection.start);
+			range2 = new vscode.Range(intersection.end, element.end);
 
-			addSelection(key, selection1);
-			addSelection(key, selection2);
+			addRange(key, range1);
+			addRange(key, range2);
 			updateDecorations(editor)
 
 			enable = false;
@@ -47,7 +47,7 @@ function activate(context) {
 	
 		// Else, create new range
 		if (enable)
-			addSelection(key, selection);
+			addRange(key, range);
 			
 		updateDecorations(editor);
 	});
@@ -71,34 +71,28 @@ function activate(context) {
 		})
 	);
 
-	if (vscode.window.activeTextEditor)
+	if (vscode.window.activeTextEditor) {
 		updateDecorations(vscode.window.activeTextEditor);
+	}
 }
 
-function addSelection(key, selection) {
+function addRange(key, range) {
 	let unionArray = []
-	let rangeArray = []
-	let range1 = new vscode.Range(selection.anchor, selection.active);
-	
-	selectionDictionary[key].forEach(element => {
-		let range2 = new vscode.Range(element.anchor, element.active);
-		rangeArray.push(range2);
 
-		if (range2.intersection(range1) === undefined) return;
-		unionArray.push(range2);
+	rangeDictionary[key].forEach(element => {
+		if (element.intersection(range) === undefined) return;
+		unionArray.push(element);
 	});
 
-	let finalRange = range1;
+	let finalRange = range;
 
 	unionArray.forEach(e => {
 		finalRange = finalRange.union(e);
-		let index = rangeArray.indexOf(e);
-
-		selectionDictionary[key].splice(index, 1);
+		let index = rangeDictionary[key].indexOf(e);
+		rangeDictionary[key].splice(index, 1);
 	});
 
-	let finalSelection = new vscode.Selection(finalRange.start, finalRange.end);
-	selectionDictionary[key].push(finalSelection);
+	rangeDictionary[key].push(finalRange);
 }
 
 const decorationType = vscode.window.createTextEditorDecorationType({
@@ -112,10 +106,9 @@ const decorationType = vscode.window.createTextEditorDecorationType({
 
 function updateDecorations(editor) {
 	let key = editor.document.fileName
-	if (!(key in selectionDictionary)) selectionDictionary[key] = [];
+	if (!(key in rangeDictionary)) rangeDictionary[key] = [];
 
-	let rangeArray = selectionDictionary[key].map(e => new vscode.Range(e.anchor, e.active));
-	editor.setDecorations(decorationType, rangeArray);
+	editor.setDecorations(decorationType, rangeDictionary[key]);
 }
 
 
