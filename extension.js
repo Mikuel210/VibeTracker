@@ -9,10 +9,7 @@ function activate(context) {
 	const disposable = vscode.commands.registerTextEditorCommand("vibetracker.toggle-ai-written", (editor, edit) => {
 		let enable = true;
 		let range = new vscode.Range(editor.selection.start, editor.selection.end);
-
-		// Create range array if not present
-		let key = editor.document.fileName
-		if (!(key in rangeDictionary)) rangeDictionary[key] = []
+		let key = getKey();
 
 		// Check if ranges are intersecting
 		let range1;
@@ -65,15 +62,64 @@ function activate(context) {
 	context.subscriptions.push(
 		vscode.workspace.onDidChangeTextDocument(event => {
 			let activeEditor = vscode.window.activeTextEditor;
+			if (!activeEditor || event.document != activeEditor.document) return;
 
-			if (activeEditor && event.document === activeEditor.document)
-				updateDecorations(activeEditor)
+			let key = getKey();
+			let ranges = event.contentChanges;
+
+			rangeDictionary[key].forEach(range => {
+				let rangeIndex = rangeDictionary[key].indexOf(range);
+				let newRange = new vscode.Range(range.start, range.end);
+				let contained = false;
+
+				ranges.forEach(e => {
+					if (e.range.contains(range))
+						contained = true;
+
+					if (contained) return
+
+					let previousText = vscode.window.activeTextEditor.document.getText(e.range);
+					let previousLength = previousText.length;
+					let previousLines = (previousText.match(/\n/g) || []).length;
+					let previousCharacters = previousLength - previousLines - (previousText.match(/\r/g) || []).length;
+
+					let newText = e.text;
+					let newLength = newText.length;
+					let newLines = (newText.match(/\n/g) || []).length;
+					let newCharacters = newLength - newLines - (newText.match(/\r\n/g) || []).length;
+
+					let length = newLength - previousLength;
+					let lines = newLines - previousLines;
+					let characters = newCharacters - previousCharacters;
+
+					if (e.range.start.line != range.start.line && e.range.start.line != range.end.line) 
+						characters = 0;
+
+					if (range.start.isAfterOrEqual(e.range.end))
+						newRange = new vscode.Range(newRange.start.translate(lines, characters), newRange.end);
+					
+					if (range.end.isAfterOrEqual(e.range.end))
+						newRange = new vscode.Range(newRange.start, newRange.end.translate(lines, characters));
+				})
+
+				rangeDictionary[key].splice(rangeIndex, 1);
+				if (!contained) addRange(key, newRange)
+			});
+			
+			updateDecorations(activeEditor)
 		})
 	);
 
 	if (vscode.window.activeTextEditor) {
 		updateDecorations(vscode.window.activeTextEditor);
 	}
+}
+
+function getKey() {
+	let key = vscode.window.activeTextEditor.document.fileName;
+	if (!(key in rangeDictionary)) rangeDictionary[key] = [];
+
+	return key;
 }
 
 function addRange(key, range) {
@@ -97,17 +143,15 @@ function addRange(key, range) {
 
 const decorationType = vscode.window.createTextEditorDecorationType({
 	dark: {
-		backgroundColor: "#ffffff20"
+		backgroundColor: "#ffffff60"
 	},
 	light: {
-		backgroundColor: "#00000020"
+		backgroundColor: "#00000060"
 	}
 });
 
 function updateDecorations(editor) {
-	let key = editor.document.fileName
-	if (!(key in rangeDictionary)) rangeDictionary[key] = [];
-
+	let key = getKey();
 	editor.setDecorations(decorationType, rangeDictionary[key]);
 }
 
