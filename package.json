@@ -9,7 +9,7 @@
   "categories": [
     "Other"
   ],
-  "activationEvents": [],
+  "activationEvents": ["*"],
   "main": "./extension.js",
   "contributes": {
     "commands": [{
@@ -17,13 +17,13 @@
       "title": "Toggle AI written code"
     }],
     "menus": {
-    "editor/context": [
-      {
-        "command": "vibetracker.toggle-ai-written",
-        "when": "editorHasSelection"
-      }
-    ]
-  }
+      "editor/context": [
+        {
+          "command": "vibetracker.toggle-ai-written",
+          "when": "editorHasSelection"
+        }
+      ]
+    }
   },
   "scripts": {
     "lint": "eslint .",
