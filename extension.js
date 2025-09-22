@@ -1,8 +1,25 @@
 const vscode = require('vscode');
 
 let rangeDictionary // dict: (filename: range array)
+let textDictionary = {} // dict: (filename: contents)
 let documentItem
 let workspaceItem
+
+/**
+ * @param {vscode.TextDocument} document
+ * @param {vscode.Range} range
+ */
+function rangeToOffsets(document, range) {
+  return { start: document.offsetAt(range.start), end: document.offsetAt(range.end) };
+}
+
+/**
+ * @param {vscode.TextDocument} document
+ * @param { start: number; end: number } off
+ */
+function offsetsToRange(document, offset) {
+  return new vscode.Range(document.positionAt(offset.start), document.positionAt(offset.end));
+}
 
 /**
  * @param {vscode.ExtensionContext} context
@@ -70,7 +87,11 @@ function activate(context) {
 	context.subscriptions.push(
 		vscode.window.onDidChangeActiveTextEditor(editor => {
 			if (!editor) return;
+
 			updateDecorations(editor);
+
+			let key = getKey(editor);
+			textDictionary[key] = editor.document.getText();
 		})
 	);
 
@@ -80,65 +101,90 @@ function activate(context) {
 			if (!activeEditor || event.document != activeEditor.document) return;
 
 			let key = getKey();
-			let ranges = event.contentChanges;
-
-			rangeDictionary[key].forEach(range => {
-				var rangeIndex = rangeDictionary[key].indexOf(range);
-				var newRange = new vscode.Range(range.start, range.end);
-				var contained = false;
-
-				//var e = ranges[0]
-				ranges.forEach(e => {
-					if (e.range.contains(range))
-						contained = true;
-
-					if (contained) return
-
-					var previousText = vscode.window.activeTextEditor.document.getText(e.range);
-					var previousLength = previousText.length;
-					var previousLines = (previousText.match(/\n/g) || []).length;
-					var previousCharacters = previousLength - previousLines - (previousText.match(/\r/g) || []).length;
-
-					var newText = e.text;
-					var newLength = newText.length;
-					var newLines = (newText.match(/\n/g) || []).length;
-					var newCharacters = newLength - newLines - (newText.match(/\r\n/g) || []).length;
-
-					var length = newLength - previousLength;
-					var lines = newLines - previousLines;
-					var characters = newCharacters - previousCharacters;
-
-					console.log(lines)
-					console.log(characters)
-					console.log("--------")
-
-					if (e.range.start.line != range.start.line && e.range.start.line != range.end.line) 
-						characters = 0;
-
-					if (range.start.isAfterOrEqual(e.range.end))
-						newRange = new vscode.Range(newRange.start.translate(lines, characters), newRange.end);
-					
-					if (range.end.isAfterOrEqual(e.range.end))
-						newRange = new vscode.Range(newRange.start, newRange.end.translate(lines, characters));
-				})
-
-				rangeDictionary[key].splice(rangeIndex, 1);
-				if (!contained) addRange(key, newRange)
-			});
 			
-			updateDecorations(activeEditor)
-			updateStorage(context)
+			event.contentChanges.forEach(changes => {
+				const editStart = changes.rangeOffset;         // offset in old document
+				const removedLength = changes.rangeLength;
+
+				if (removedLength > 0) removedLength += 1
+
+				const editEnd = editStart + removedLength;      // end offset in old doc
+				
+				let insertedLength = 0;
+				try { insertedLength = changes.text.length; } catch {}
+				
+				const insertedLines = (changes.text.match(/\n/g) || []).length;
+				const insertedCharacters = insertedLength - insertedLines;
+
+				const removedText = textDictionary[key].substring(editStart, editEnd);
+				const removedLines = (removedText.match(/\n/g) || []).length;
+				const removedCharacters = removedLength - removedLines;
+
+				const delta = insertedLength - removedLength;      // shift to apply for ranges after edit
+				const deltaLines = insertedLines - removedLines;
+				const deltaCharacters = insertedCharacters - removedCharacters;
+
+				console.log(insertedLines)
+				console.log(removedLines)
+				console.log(removedText)
+				console.log(delta)
+				console.log("-----")
+
+				for (let i = rangeDictionary[key].length - 1; i >= 0; i--) {
+					const range = rangeDictionary[key][i];
+					let newRange = new vscode.Range(range.start, range.end);
+					
+					const startOffset = activeEditor.document.offsetAt(range.start);
+					const endOffset = activeEditor.document.offsetAt(range.end);
+
+					if (editStart <= startOffset && editEnd >= endOffset) {
+						rangeDictionary[key].splice(i, 1);
+						console.log("Removing range")
+						continue;
+					}
+
+					if (startOffset >= editEnd) {
+						let start = newRange.start.translate(deltaLines, deltaCharacters);
+						newRange = new vscode.Range(start, newRange.end)
+					}
+
+					if (endOffset >= editEnd) {
+						let end = newRange.end.translate(deltaLines, deltaCharacters);
+						newRange = new vscode.Range(newRange.start, end)
+					}
+
+					console.log(range)
+					console.log(newRange)
+					console.log("------")
+
+					rangeDictionary[key].splice(i, 1);
+					rangeDictionary[key].push(newRange);
+				}
+			})
+
+			updateDecorations(activeEditor);
+			updateStorage(context);5
+			textDictionary[key] = event.document.getText();
 		})
 	);
 
 	if (vscode.window.activeTextEditor) {
-		updateDecorations(vscode.window.activeTextEditor, context);
+		let editor = vscode.window.activeTextEditor;
+		updateDecorations(editor, context);
+
+		let key = getKey(editor);
+		textDictionary[key] = editor.document.getText();
 	}
 }
 
-function getKey() {
-	let key = vscode.window.activeTextEditor.document.fileName;
+function getKey(editor = undefined) {
+	let key
+
+	if (editor === undefined) key = vscode.window.activeTextEditor.document.fileName;
+	else key = editor.document.fileName
+
 	if (!(key in rangeDictionary)) rangeDictionary[key] = [];
+	else if (rangeDictionary[key] === undefined) rangeDictionary[key] = [];
 
 	return key;
 }
@@ -159,6 +205,7 @@ function addRange(key, range) {
 		rangeDictionary[key].splice(index, 1);
 	});
 
+	if (finalRange === undefined) return;
 	rangeDictionary[key].push(finalRange);
 }
 
@@ -179,16 +226,35 @@ function loadRanges(context) {
 }
 
 
-function getDocumentAIPercentage() {
-	let key = getKey();
+function getDocumentAIPercentage(keyIn = "") {
+	let key
+
+	if (keyIn == "") key = getKey();
+	else key = keyIn;
+
 	let document = vscode.window.activeTextEditor.document;
 	let ranges = rangeDictionary[key];
 
 	let aiLength = 0;
 	ranges.forEach(e => aiLength += document.getText(e).length);
-
+	
 	let percentage = aiLength / document.getText().length;
+
 	return percentage
+}
+
+function getWorkspaceAIPercentage() {
+	let percentages = []
+	Object.keys(rangeDictionary).forEach(e => percentages.push(getDocumentAIPercentage(e)))
+/*
+	Object.keys(rangeDictionary).forEach(e => console.log(e))
+	console.log(percentages)
+*/
+	let percentage = 0;
+	percentages.forEach(e => percentage += e);
+	percentage /= Math.max(1, percentages.length);
+
+	return percentage;
 }
 
 const decorationType = vscode.window.createTextEditorDecorationType({
@@ -201,18 +267,22 @@ const decorationType = vscode.window.createTextEditorDecorationType({
 });
 
 function updateDecorations(editor) {
-	let key = getKey();
+	let key = getKey(editor);
 	editor.setDecorations(decorationType, rangeDictionary[key]);
 
 	// Update status bar items
-	let percentage = Math.floor(getDocumentAIPercentage() * 100) + "%";
-	documentItem.text = "$(notebook-edit) Document: " + percentage + " AI";
-	workspaceItem.text = "$(symbol-folder) Workspace: " + percentage + " AI";
+	let documentPercentage = getDocumentAIPercentage();
+	let workspacePercentage = getWorkspaceAIPercentage();
+	let documentPercentageText = Math.floor(documentPercentage * 100) + "%";
+	let workspacePercentageText = Math.floor(workspacePercentage * 100) + "%";
 
-	documentItem.backgroundColor = getDocumentAIPercentage() > 0.3 ? 
+	documentItem.text = "$(notebook-edit) Document: " + documentPercentageText + " AI";
+	workspaceItem.text = "$(symbol-folder) Workspace: " + workspacePercentageText + " AI";
+
+	documentItem.backgroundColor = documentPercentage > 0.3 ? 
 		new vscode.ThemeColor('statusBarItem.warningBackground') : ""
 
-	workspaceItem.backgroundColor = getDocumentAIPercentage() > 0.3 ? 
+	workspaceItem.backgroundColor = workspacePercentage > 0.3 ? 
 		new vscode.ThemeColor('statusBarItem.warningBackground') : ""
 }
 
